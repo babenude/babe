@@ -1,0 +1,92 @@
+<!doctype html><html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<meta name="robots" content="noindex"><title>Admin</title><style>body{display:block}</style></head><body>
+<header><h1>Pixel Grid control</h1><a href="index.html">Pixel sheet</a></header>
+<p class="row" id="msg" role="status"></p>
+<div id="login" class="row">
+  <input id="user" placeholder="Username"><input id="pass" type="password" placeholder="Password">
+  <input id="token" type="password" placeholder="GitHub token (sirf pehli baar)"><input id="repo" value="babenude/grid" aria-label="Repo">
+  <button id="go">Login</button>
+</div>
+<div id="panel" hidden>
+  <div class="row"><input id="size" type="number" min="10" max="1000"><button id="setSize">Grid size badlein</button></div>
+  <div class="row"><input id="sname" placeholder="Site name"><input id="sfoot" placeholder="Footer text"><button id="setSite">Site save karein</button></div>
+  <div class="row"><textarea id="bulk" rows="6" placeholder="Har line: link | title | category"></textarea><input type="file" id="file" accept=".txt"><label>Square size <input id="w" type="number" value="1" min="1" max="100"></label><button id="add">Live karein</button></div>
+  <ul id="list"></ul>
+</div>
+<script src="grid.js"></script>
+<script>
+let token, repo, data, sha;
+const say = t => $('#msg').textContent = t;
+const enc = new TextEncoder(), b64 = a => btoa(Array.from(a, x => String.fromCharCode(x)).join('')), un = s => Uint8Array.from(atob(s), x => x.charCodeAt(0));
+async function key(salt) {
+  const base = await crypto.subtle.importKey('raw', enc.encode($('#user').value + ':' + $('#pass').value), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2', salt, iterations:200000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+}
+async function api(opt) {
+  const r = await fetch(`https://api.github.com/repos/${repo}/contents/grid-data.json`, {cache:'no-store', ...opt, headers:{Authorization:'Bearer '+token, Accept:'application/vnd.github+json'}});
+  if (!r.ok) throw new Error('GitHub error ' + r.status + ': token aur repo check karein');
+  return r.json();
+}
+async function load() {
+  const f = await api(); sha = f.sha;
+  data = JSON.parse(new TextDecoder().decode(un(f.content.replace(/\n/g, ''))));
+  data.site ||= {name:'Pixel Grid', footer:''};
+  $('#size').value = data.size; $('#sname').value = data.site.name; $('#sfoot').value = data.site.footer;
+  $('#list').replaceChildren(...data.items.map(i => {
+    const li = document.createElement('li'), m = new Image(), t = document.createElement('span');
+    const btn = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; return b; };
+    m.src = i.url; m.alt = ''; t.textContent = `${i.title || 'Bina title'} [${i.cats}] ${i.x+1},${i.y+1}`;
+    li.append(m, t, btn('Edit', () => {
+      const title = prompt('Title', i.title); if (title === null) return;
+      const cats = prompt('Category', i.cats); if (cats === null) return;
+      save(d => Object.assign(d.items.find(x => x.id === i.id) || {}, {title, cats}));
+    }), btn('Hatayein', () => confirm('Hata dein?') && save(d => d.items = d.items.filter(x => x.id !== i.id))));
+    return li;
+  }));
+}
+async function save(change) {
+  try {
+    say('Save ho raha hai...'); await load(); change(data);
+    await api({method:'PUT', body:JSON.stringify({message:'Grid update', sha, content:b64(enc.encode(JSON.stringify(data)))})});
+    await load(); say('Save ho gaya. Site par 1-2 minute mein dikhega.'); return true;
+  } catch (e) { say(e.message); return false; }
+}
+$('#go').onclick = async () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('gridAdmin') || 'null'), fresh = $('#token').value.trim();
+    if (fresh) { token = fresh; repo = $('#repo').value.trim(); }
+    else if (saved) {
+      repo = saved.repo;
+      token = new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM', iv:un(saved.iv)}, await key(un(saved.salt)), un(saved.data)));
+    } else return say('Pehli baar GitHub token bhi daalein');
+    await load();
+    if (fresh) {
+      const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+      const out = await crypto.subtle.encrypt({name:'AES-GCM', iv}, await key(salt), enc.encode(token));
+      localStorage.setItem('gridAdmin', JSON.stringify({repo, salt:b64(salt), iv:b64(iv), data:b64(new Uint8Array(out))}));
+    }
+    $('#login').hidden = true; $('#panel').hidden = false; say('');
+  } catch (e) { say(e.name === 'OperationError' ? 'Galat username ya password' : e.message); }
+};
+$('#setSize').onclick = () => save(d => d.size = Math.max(10, Math.min(1000, +$('#size').value || 100)));
+$('#setSite').onclick = () => { const site = {name:$('#sname').value, footer:$('#sfoot').value}; save(d => d.site = {...d.site, ...site}); };
+$('#file').onchange = async e => { if (e.target.files[0]) $('#bulk').value = await e.target.files[0].text(); };
+$('#add').onclick = async () => {
+  const lines = $('#bulk').value.split('\n').map(l => l.trim()).filter(Boolean), w = Math.max(1, Math.min(100, +$('#w').value || 1));
+  const ok = await save(d => {
+    for (const line of lines) {
+      let [url, title = '', cats = ''] = line.split('|').map(v => v.trim());
+      if (!/^https:\/\//i.test(url)) throw new Error('Link https:// se shuru ho: ' + url);
+      const m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]+)/);
+      if (m) url = 'https://drive.google.com/thumbnail?sz=w1000&id=' + m[1];
+      if (d.items.some(i => i.url === url)) continue;
+      let spot;
+      for (let y = 0; !spot && y+w <= d.size; y++) for (let x = 0; x+w <= d.size; x++)
+        if (!d.items.some(i => x < i.x+i.w && x+w > i.x && y < i.y+i.w && y+w > i.y)) { spot = {x, y}; break; }
+      if (!spot) throw new Error('Grid mein jagah nahi, size badhayein');
+      d.items.push({id:crypto.randomUUID(), ...spot, w, url, link:'', title, cats});
+    }
+  });
+  if (ok) $('#bulk').value = '';
+};
+</script></body></html>

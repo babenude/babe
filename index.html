@@ -1,0 +1,20 @@
+<!doctype html><html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<title>Pixel Grid</title></head><body>
+<header><h1 id="name">Pixel Grid</h1><input type="search" id="q" placeholder="Khojein"><button id="in">+</button><button id="out">−</button><button id="max">Max zoom</button><button id="fit">Poora grid</button></header>
+<canvas id="c"></canvas>
+<footer id="foot"></footer>
+<dialog id="pop"><img id="pImg" alt=""><h2 id="pT"></h2><p id="pC"></p><p><a id="pL" target="_blank" rel="noopener">Link kholein</a></p><form method="dialog"><button>Band karein</button></form></dialog>
+<script src="grid.js"></script>
+<script>
+const grid = Grid($('#c'), i => { $('#pImg').src = i.url; $('#pT').textContent = i.title; $('#pC').textContent = i.cats; $('#pL').hidden = !i.link; if (i.link) $('#pL').href = i.link; $('#pop').showModal(); });
+async function load() {
+  const d = await (await fetch('grid-data.json?t=' + Date.now())).json();
+  $('#name').textContent = document.title = d.site?.name || 'Pixel Grid';
+  $('#foot').textContent = d.site?.footer || '';
+  grid.set(d);
+}
+load(); setInterval(load, 30000);
+$('#q').oninput = e => grid.search(e.target.value);
+$('#in').onclick = () => grid.zoom(1.5); $('#out').onclick = () => grid.zoom(.67);
+$('#max').onclick = grid.max; $('#fit').onclick = grid.fit;
+</script></body></html>
